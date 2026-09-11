@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 import docx.parts.numbering
 from docx import Document
@@ -14,9 +15,18 @@ from docx.opc.constants import CONTENT_TYPE as CT
 from docx.opc.packuri import PackURI
 from docx.oxml import OxmlElement, ns, parse_xml
 from docx.oxml.ns import qn
-from docx.shared import Cm, Length, Pt
+from docx.shared import Cm, Length, Pt, RGBColor
 
 from composing import compose_files
+
+
+# Шаблоны, которым можно задавать поля страницы программно (left 30 мм,
+# right 15 мм, top/bottom 20 мм). Для шаблонов вне этого списка поля
+# берутся из самого шаблона и скриптом НЕ меняются.
+SET_MARGINS_FOR_TEMPLATES = {
+    "УЧЕБНО-ПРАКТИЧЕСКАЯ.docx",
+    "ЛАБОРАТОРНАЯ.docx",
+}
 
 
 def _set_line_spacing_15(paragraph):
@@ -30,14 +40,8 @@ def _set_first_line_indent(paragraph, value_cm):
     paragraph.paragraph_format.first_line_indent = Cm(value_cm)
 
 
-def _set_zero_indent(paragraph):
-    """Обнуляет все отступы параграфа: левый, правый и красную строку."""
-    fmt = paragraph.paragraph_format
-    fmt.left_indent = Cm(0)
-    fmt.right_indent = Cm(0)
-    fmt.first_line_indent = Cm(0)
-    _set_line_spacing_15(paragraph)
-    # Удаляем синонимы w:start/w:end — они перекрывают w:left/w:right
+def _remove_ind_aliases(paragraph):
+    """Удаляет синонимы w:start/w:end — они перекрывают w:left/w:right на уровне абзаца."""
     pPr = paragraph._p.find(qn("w:pPr"))
     if pPr is not None:
         ind = pPr.find(qn("w:ind"))
@@ -45,6 +49,16 @@ def _set_zero_indent(paragraph):
             for attr in ("w:start", "w:end"):
                 if ind.get(qn(attr)) is not None:
                     del ind.attrib[qn(attr)]
+
+
+def _set_zero_indent(paragraph):
+    """Обнуляет все отступы параграфа: левый, правый и красную строку."""
+    fmt = paragraph.paragraph_format
+    fmt.left_indent = Cm(0)
+    fmt.right_indent = Cm(0)
+    fmt.first_line_indent = Cm(0)
+    _set_line_spacing_15(paragraph)
+    _remove_ind_aliases(paragraph)
 
 
 def _apply_run_font(run, bold=False):
@@ -209,6 +223,78 @@ def _apply_list_indent(paragraph, left_twips):
         del ind.attrib[qn("w:hanging")]
 
 
+def _apply_code_run_font(run):
+    """Применяет шрифт листинга кода к run: Courier New 10pt, чёрный."""
+    run.font.name = "Courier New"
+    run.font.size = Pt(10)
+    run.font.bold = False
+    run.font.italic = False
+    run.font.underline = False
+    run.font.color.rgb = RGBColor(0, 0, 0)
+    run.font.highlight_color = None
+
+    rPr = run._r.find(qn("w:rPr"))
+    if rPr is not None:
+        shd = rPr.find(qn("w:shd"))
+        if shd is not None:
+            rPr.remove(shd)
+
+
+def _format_code_paragraph(paragraph):
+    """
+    Оформляет абзац листинга программы по ГОСТ 7.32-2017 (п. 6.7.1?):
+    Courier New 10pt, чёрный текст на белом фоне, однострочный интервал,
+    без абзацного отступа, по левому краю.
+    """
+    for run in paragraph.runs:
+        _apply_code_run_font(run)
+
+    _set_zero_indent(paragraph)
+    _remove_ind_aliases(paragraph)
+    fmt = paragraph.paragraph_format
+    fmt.space_before = Pt(0)
+    fmt.space_after = Pt(0)
+    fmt.line_spacing_rule = WD_LINE_SPACING.SINGLE
+    paragraph.alignment = WD_PARAGRAPH_ALIGNMENT.LEFT
+
+
+CODE_START_RE = re.compile(r"^\s*Код программы\s*:", re.IGNORECASE)
+CODE_END_RE = re.compile(r"^\s*На рисунке\s+\d+", re.IGNORECASE)
+
+
+def _collect_code_paragraphs(paragraphs) -> set:
+    """
+    Возвращает множество id абзацев, составляющих листинги программ:
+    всё между строкой «Код программы:» и строкой «На рисунке N …».
+    """
+    code_ids = set()
+    in_code = False
+    for paragraph in paragraphs:
+        text = paragraph.text.strip()
+        if CODE_START_RE.match(text):
+            in_code = True
+            continue
+        if in_code:
+            if CODE_END_RE.match(text):
+                in_code = False
+                continue
+            code_ids.add(id(paragraph._p))
+    return code_ids
+    """
+    Отступы элемента списка: первая строка на 1.25 см (709 twips),
+    левый отступ — left_twips (для вложенных уровней).
+    """
+    pPr = paragraph._p.get_or_add_pPr()
+    ind = pPr.find(qn("w:ind"))
+    if ind is None:
+        ind = OxmlElement("w:ind")
+        pPr.append(ind)
+    ind.set(qn("w:left"), str(left_twips))
+    ind.set(qn("w:firstLine"), "709")
+    if ind.get(qn("w:hanging")):
+        del ind.attrib[qn("w:hanging")]
+
+
 def convert_list_to_em_dash(paragraph):
     """
     Превращает элемент маркированного списка в параграф
@@ -285,17 +371,30 @@ def _set_footer_margin_to_edge(section):
     section.bottom_margin = Cm(2)
 
 
-def add_page_number_to_all_pages(doc, alignment=WD_PARAGRAPH_ALIGNMENT.CENTER):
+def add_page_number_to_all_pages(
+    doc, alignment=WD_PARAGRAPH_ALIGNMENT.CENTER, hide_on_first_page=True
+):
     """
-    Добавляет номер страницы в нижний колонтитул на всех страницах,
-    включая первую. Колонтитул прижат к самому низу листа.
+    Добавляет номер страницы в нижний колонтитул. Колонтитул прижат к низу листа.
 
     :param doc: объект Document
     :param alignment: выравнивание номера (по умолчанию CENTER)
+    :param hide_on_first_page: если True, на первой странице (титульной)
+        номер не печатается, но нумерация продолжается со второй страницы
     """
     for section in doc.sections:
-        section.different_first_page_header_footer = False
         _set_footer_margin_to_edge(section)
+
+        if hide_on_first_page:
+            # Отдельный (пустой) колонтитул первой страницы, чтобы номер
+            # не печатался на титульном листе
+            section.different_first_page_header_footer = True
+            first_footer = section.first_page_footer
+            first_footer.is_linked_to_previous = False
+            for p in first_footer.paragraphs:
+                _clear_paragraph(p)
+        else:
+            section.different_first_page_header_footer = False
 
         footer = section.footer
 
@@ -306,6 +405,13 @@ def add_page_number_to_all_pages(doc, alignment=WD_PARAGRAPH_ALIGNMENT.CENTER):
         else:
             paragraph = footer.add_paragraph()
 
+        # Обнуляем отступы: иначе абзац колонтитула наследует w:start/w:ind
+        # из стиля Normal шаблона (~1.3 см), и номер страницы «уезжает»
+        fmt = paragraph.paragraph_format
+        fmt.left_indent = Cm(0)
+        fmt.right_indent = Cm(0)
+        fmt.first_line_indent = Cm(0)
+        _remove_ind_aliases(paragraph)
         paragraph.alignment = alignment
 
         run = paragraph.add_run()
@@ -315,7 +421,7 @@ def add_page_number_to_all_pages(doc, alignment=WD_PARAGRAPH_ALIGNMENT.CENTER):
         _insert_page_field(run)
 
 
-def apply_gost(filename: str) -> Document:
+def apply_gost(filename: str, title_file: str | None = None) -> Document:
     """
     Приводит документ к требованиям ГОСТ 7.32-2017.
 
@@ -330,18 +436,40 @@ def apply_gost(filename: str) -> Document:
     - Рисунки — по центру, подпись «Рисунок N — …» под рисунком
       по центру без отступа (раздел 6.5.3)
     - Таблицы: выравнивание по левому краю (раздел 6.6.6)
+    - Листинги программ: Courier New 10pt, чёрный текст, однострочный
+      интервал, без отступа (раздел 6.7.1)
     - Номера страниц в центре нижней части (раздел 6.3.1)
 
-    Что нужно настроить вручную при печати (раздел 6.1.1):
+    Поля страницы (раздел 6.1.1):
     - Левое поле: 30 мм
     - Правое поле: 15 мм
     - Верхнее поле: 20 мм
     - Нижнее поле: 20 мм
+
+    Поля задаются программно только для шаблонов из SET_MARGINS_FOR_TEMPLATES.
+    Для остальных шаблонов поля берутся из самого документа и не меняются.
     """
     doc_file = Document(filename)
 
+    paragraphs = doc_file.paragraphs
+    # Абзацы, стоящие непосредственно перед рисунком: их выравнивают
+    # по левому краю без абзацного отступа (а не по ширине).
+    before_image = {
+        id(paragraphs[i - 1]._p)
+        for i in range(1, len(paragraphs))
+        if is_image_paragraph(paragraphs[i])
+    }
+    # Абзацы листингов программ (между «Код программы:» и «На рисунке N …»)
+    code_paragraphs = _collect_code_paragraphs(paragraphs)
+
     number_counters = {}
-    for paragraph in doc_file.paragraphs:
+    for paragraph in paragraphs:
+        # Листинги программ: Courier New 10pt, однострочный интервал,
+        # без отступа, по левому краю
+        if id(paragraph._p) in code_paragraphs:
+            _format_code_paragraph(paragraph)
+            continue
+
         # Изображения — по центру, без отступа
         if is_image_paragraph(paragraph):
             # В этом же параграфе может лежать текст подписи к рисунку —
@@ -376,11 +504,22 @@ def apply_gost(filename: str) -> Document:
             _apply_run_font(run, bold=bold)
 
         fmt = paragraph.paragraph_format
-        fmt.first_line_indent = Cm(1.25)  # абзацный отступ (6.1.1)
+        # Явно обнуляем левый/правый отступ на уровне абзаца: иначе после склейки
+        # с шаблоном абзацы наследуют w:start из стиля Normal шаблона (~1.3 см).
+        fmt.left_indent = Cm(0)
+        fmt.right_indent = Cm(0)
         fmt.space_before = Pt(0)
         fmt.space_after = Pt(0)
         _set_line_spacing_15(paragraph)
-        paragraph.alignment = WD_PARAGRAPH_ALIGNMENT.JUSTIFY
+        _remove_ind_aliases(paragraph)
+        # Строка непосредственно перед рисунком — по левому краю, без отступа;
+        # остальные абзацы — по ширине с абзацным отступом (6.1.1)
+        if id(paragraph._p) in before_image:
+            fmt.first_line_indent = Cm(0)
+            paragraph.alignment = WD_PARAGRAPH_ALIGNMENT.LEFT
+        else:
+            fmt.first_line_indent = Cm(1.25)
+            paragraph.alignment = WD_PARAGRAPH_ALIGNMENT.JUSTIFY
 
     # Таблицы (раздел 6.6.6):
     # - таблица выравнивается по левому краю
@@ -400,6 +539,16 @@ def apply_gost(filename: str) -> Document:
                         _apply_run_font(run)
                     paragraph.paragraph_format.first_line_indent = Cm(0)
                     _set_line_spacing_15(paragraph)
+
+    # Поля страницы по ГОСТ 7.32-2017 (раздел 6.1.1):
+    # левое — 30 мм, правое — 15 мм, верхнее и нижнее — 20 мм.
+    # Только если шаблон есть в SET_MARGINS_FOR_TEMPLATES.
+    if title_file is not None and Path(title_file).name in SET_MARGINS_FOR_TEMPLATES:
+        for section in doc_file.sections:
+            section.left_margin = Cm(3)
+            section.right_margin = Cm(1.5)
+            section.top_margin = Cm(2)
+            section.bottom_margin = Cm(2)
 
     add_page_number_to_all_pages(doc_file)
 
@@ -428,10 +577,10 @@ docx.parts.numbering.NumberingPart.new = staticmethod(fixed_numbering_new)
 
 
 def main():
-    title_file = "templates/ЛАБОРАТОРНАЯ.docx"
-    source_filename = "sdfasdfas.docx"
+    title_file = "templates/УЧЕБНО-ПРАКТИЧЕСКАЯ.docx"
+    source_filename = "кондратьев 1.docx"
 
-    gost_file = apply_gost(source_filename)
+    gost_file = apply_gost(source_filename, title_file)
     compose_files(title_file, gost_file, source_filename)
 
 

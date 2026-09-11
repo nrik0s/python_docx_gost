@@ -340,8 +340,8 @@ docx.parts.numbering.NumberingPart.new = staticmethod(fixed_numbering_new)
 def main():
     from composing import compose_files
 
-    title_file = "templates/\u041b\u0410\u0411\u041e\u0420\u0410\u0422\u041e\u0420\u041d\u0410\u042f.docx"
-    source_filename = "sdfasdfas.docx"
+    title_file = "templates/УЧЕБНО-ПРАКТИЧЕСКАЯ.docx"
+    source_filename = "кондратьев 1.docx"
 
     gost_file = apply_gost(source_filename)
     compose_files(title_file, gost_file, source_filename)
