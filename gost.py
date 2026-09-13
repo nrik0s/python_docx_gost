@@ -1,6 +1,7 @@
 import re
 from pathlib import Path
 
+import sys
 import docx.parts.numbering
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
@@ -575,10 +576,14 @@ def fixed_numbering_new():
 # 2. Подменяем метод в оригинальной библиотеке (Monkey Patch)
 docx.parts.numbering.NumberingPart.new = staticmethod(fixed_numbering_new)
 
+BASE_DIR = Path(__file__).resolve().parent
+def main(*args):
+    if sys.argv[1] == "lab":
+        title_file = BASE_DIR / "templates" / "ЛАБОРАТОРНАЯ.docx"
+    elif sys.argv[1] == "eap":
+        title_file = BASE_DIR / "templates" / "УЧЕБНО-ПРАКТИЧЕСКАЯ.docx"
 
-def main():
-    title_file = "templates/УЧЕБНО-ПРАКТИЧЕСКАЯ.docx"
-    source_filename = "кондратьев 1.docx"
+    source_filename = Path(sys.argv[2]).resolve()
 
     gost_file = apply_gost(source_filename, title_file)
     compose_files(title_file, gost_file, source_filename)

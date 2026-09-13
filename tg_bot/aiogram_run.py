@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher, types
-from aiogram.filters import Command, CommandStart
 from dotenv import load_dotenv
 
 # from handlers.start import Router TODO:

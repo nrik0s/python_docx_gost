@@ -124,7 +124,7 @@ async def apply_gost_backend(file: UploadFile, templatename: str) -> FileRespons
         content = await file.read()
         await f.write(content)
 
-    gost_file = apply_gost(source_file_name)
+    gost_file = apply_gost(source_file_name, templatename)
 
     compose_files(title_path, gost_file, source_file_name)
 

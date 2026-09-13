@@ -3,6 +3,7 @@ from pathlib import Path
 from aiogram import F, Router, types
 from aiogram.filters import Command, CommandStart
 
+
 start_router = Router()
 
 
