@@ -1,11 +1,11 @@
 import re
+import sys
+from enum import StrEnum
 from pathlib import Path
 
-import sys
 import docx.parts.numbering
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
-
 # ГОСТ 7.32-2017, раздел 6.1.1:
 # Поля: левое — 30 мм, правое — 15 мм, верхнее и нижнее — 20 мм
 # Межстрочный интервал — 1.5
@@ -19,6 +19,17 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Length, Pt, RGBColor
 
 from composing import compose_files
+
+
+class Templates(StrEnum):
+    LABORATORY = "ЛАБОРАТОРНАЯ.docx"
+    EDUCATIONAL_AND_PRACTICAL = "УЧЕБНО-ПРАКТИЧЕСКАЯ.docx"
+    INTERNSHIP_LOGBOOK = "ПРАКТИКА-ДНЕВНИК.docx"
+    INTERNSHIP_ASSIGNMENT = "ПРАКТИКА-ЗАДАНИЕ.docx"
+    INTERNSHIP_EVALUATION = "ПРАКТИКА-ОТЗЫВ.docx"
+    INTERNSHIP_REPORT = "ПРАКТИКА-ОТЧЕТ.docx"
+    INPLEMENTATION_INFORMATIONAL_SYSTEMS = "ВИС_ШАБЛОН.docx"
+    
 
 
 # Шаблоны, которым можно задавать поля страницы программно (left 30 мм,
@@ -263,7 +274,7 @@ CODE_START_RE = re.compile(r"^\s*Код программы\s*:", re.IGNORECASE)
 CODE_END_RE = re.compile(r"^\s*На рисунке\s+\d+", re.IGNORECASE)
 
 
-def _collect_code_paragraphs(paragraphs) -> set:
+def _collect_code_paragraphs(paragraphs) -> set[]:
     """
     Возвращает множество id абзацев, составляющих листинги программ:
     всё между строкой «Код программы:» и строкой «На рисунке N …».
@@ -579,9 +590,20 @@ docx.parts.numbering.NumberingPart.new = staticmethod(fixed_numbering_new)
 BASE_DIR = Path(__file__).resolve().parent
 def main(*args):
     if sys.argv[1] == "lab":
-        title_file = BASE_DIR / "templates" / "ЛАБОРАТОРНАЯ.docx"
+        title_file = BASE_DIR / Templates.LABORATORY 
     elif sys.argv[1] == "eap":
-        title_file = BASE_DIR / "templates" / "УЧЕБНО-ПРАКТИЧЕСКАЯ.docx"
+        title_file = BASE_DIR / Templates.EDUCATIONAL_AND_PRACTICAL 
+    elif sys.argv[1] == "il":
+        title_file = BASE_DIR / Templates.INTERNSHIP_LOGBOOK
+    elif sys.argv[1] == "ia":
+        title_file = BASE_DIR / Templates.INTERNSHIP_ASSIGNMENT
+    elif sys.argv[1] == "ie":
+        title_file = BASE_DIR / Templates.INTERNSHIP_EVALUATION
+    elif sys.argv[1] == "ir":
+        title_file = BASE_DIR / Templates.INTERNSHIP_REPORT
+    elif sys.argv[1] == "iis":
+        title_file = BASE_DIR / Templates.INPLEMENTATION_INFORMATIONAL_SYSTEMS
+    
 
     source_filename = Path(sys.argv[2]).resolve()
 
