@@ -3,5 +3,5 @@
   <component name="Black">
     <option name="sdkName" value="Python 3.14 (python_docx_gost)" />
   </component>
-  <component name="ProjectRootManager" version="2" project-jdk-name="Python 3.14 (python_docx_gost)" project-jdk-type="Python SDK" />
+  <component name="ProjectRootManager" version="2" project-jdk-name="~/PycharmProjects/python_docx_gost/.venv" project-jdk-type="Python SDK" />
 </project>

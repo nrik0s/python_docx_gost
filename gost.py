@@ -274,7 +274,7 @@ CODE_START_RE = re.compile(r"^\s*Код программы\s*:", re.IGNORECASE)
 CODE_END_RE = re.compile(r"^\s*На рисунке\s+\d+", re.IGNORECASE)
 
 
-def _collect_code_paragraphs(paragraphs) -> set[]:
+def _collect_code_paragraphs(paragraphs) -> set:
     """
     Возвращает множество id абзацев, составляющих листинги программ:
     всё между строкой «Код программы:» и строкой «На рисунке N …».
@@ -587,7 +587,7 @@ def fixed_numbering_new():
 # 2. Подменяем метод в оригинальной библиотеке (Monkey Patch)
 docx.parts.numbering.NumberingPart.new = staticmethod(fixed_numbering_new)
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent / "templates"
 def main(*args):
     if sys.argv[1] == "lab":
         title_file = BASE_DIR / Templates.LABORATORY 

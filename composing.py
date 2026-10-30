@@ -15,7 +15,7 @@ def compose_files(title_file_path, source_file_path, source_filename):
 
     output_name = source_filename.name
 
-    output_path = BASE_DIR / Path("gost_files") / output_name
+    output_path = BASE_DIR.parent / Path("gost_files") / output_name
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     composer.save(output_path)
