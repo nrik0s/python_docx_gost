@@ -1,32 +1,26 @@
-import asyncio
-import os
-from pathlib import Path
+"""Run with `python -m tg_bot.aiogram_run` from the project directory."""
 
-from aiogram import Bot, Dispatcher, types
+import asyncio
+import logging
+import os
+
+from aiogram import Bot, Dispatcher
 from dotenv import load_dotenv
 
-# from handlers.start import Router TODO:
-
-load_dotenv()
-TG_API_TOKEN = os.getenv("TG_API_TOKEN")
-
-bot = Bot(token=TG_API_TOKEN)
-dp = Dispatcher()
-
-
-"""
-TODO:
-1. декомпозировать хендлеры в отдельный файл
-2. добавить логирование. изучить модуль logging
-3. написать документацию к каждой функции
-4. разместить инициализацию бота(main.py) получше
-5. *посмотреть что такое планировщик задач
-"""
+from project_paths import PROJECT_DIR
+from tg_bot.handlers.start import start_router
 
 
 async def main():
-    await bot.delete_webhook(drop_pending_updates=True)
-    await dp.start_polling(bot)
+    load_dotenv(PROJECT_DIR / ".env")
+    token = os.getenv("TG_API_TOKEN")
+    if not token:
+        raise SystemExit("Задайте TG_API_TOKEN в .env или переменных окружения.")
+    logging.basicConfig(level=logging.INFO)
+    dispatcher = Dispatcher()
+    dispatcher.include_router(start_router)
+    async with Bot(token=token) as bot:
+        await dispatcher.start_polling(bot)
 
 
 if __name__ == "__main__":

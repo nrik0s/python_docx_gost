@@ -1,0 +1,28 @@
+# Local Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# Editor settings and secrets
+.idea/
+.vscode/
+.env
+.env.*
+!.env.example
+
+# Generated documents, local inputs and backups
+/gost_files/
+/templates/gost_files/
+/*.docx
+/*.pdf
+*.bak
+.~lock.*#
+~$*

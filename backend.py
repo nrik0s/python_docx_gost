@@ -1,142 +1,151 @@
-import os
-import shutil
+"""Local HTTP API. Start with `python -m uvicorn backend:app --reload`."""
+
+from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import RLock
+from urllib.parse import quote
 
-import aiofiles
-import uvicorn
-from fastapi import FastAPI, UploadFile
-from fastapi.exceptions import HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi.responses import Response
 
-from composing import compose_files
-from gost import apply_gost
+from document_io import InvalidDocumentError, atomic_save, read_document
+from gost import process_document
+from project_paths import BACKUP_DIR, TEMPLATES_DIR
 
-app = FastAPI()
+app = FastAPI(title="python-docx-gost", version="0.2.0")
+DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+_template_lock = RLock()
+
+
+def _safe_name(name):
+    if (
+        not name
+        or "/" in name
+        or "\\" in name
+        or "\x00" in name
+        or Path(name).name != name
+        or Path(name).suffix.lower() != ".docx"
+    ):
+        raise HTTPException(400, "Требуется имя файла .docx без пути.")
+    return name
+
+
+def _template_path(name, *, must_exist=True):
+    name = _safe_name(name)
+    root = TEMPLATES_DIR.resolve()
+    path = root / name
+    if path.resolve().parent != root or path.is_symlink():
+        raise HTTPException(400, "Недопустимый путь шаблона.")
+    if must_exist and not path.is_file():
+        raise HTTPException(404, f"Шаблон не найден: {name}")
+    return path
+
+
+def _uploaded_document(upload):
+    _safe_name(upload.filename)
+    content = upload.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "Максимальный размер файла — 20 МиБ.")
+    try:
+        return read_document(BytesIO(content))
+    except InvalidDocumentError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def _file_response(content, filename):
+    return Response(
+        content,
+        media_type=DOCX_MEDIA_TYPE,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}"},
+    )
 
 
 @app.get("/")
-async def root():
-    return {"message": "Welcome!"}
-
-
-def validate_path(file_path: Path, templatename: str):
-    """Checks if the file or directory exists."""
-    if not file_path.exists():
-        raise HTTPException(
-            status_code=404, detail=f"Error. No templates titled {templatename}"
-        )
-
-
-def get_name_templates() -> list[str]:
-    """Returns a list of all template filenames."""
-    path = Path("templates")
-    if not path.is_dir():
-        raise NotADirectoryError(f"Directory {path} is not found!")
-    res = [p.name for p in path.glob("*.docx")]
-    if not res:
-        raise FileNotFoundError("No template files!")
-    return res
+def root():
+    return {"message": "python-docx-gost", "docs": "/docs"}
 
 
 @app.get("/templates")
-async def get_templates_title() -> dict[str, list[str]]:
-    """Returns a list of all template filenames."""
-    return {"paths": get_name_templates()}
+def get_templates_title() -> dict[str, list[str]]:
+    with _template_lock:
+        return {
+            "paths": sorted(
+                p.name for p in TEMPLATES_DIR.glob("*.docx") if p.is_file() and not p.is_symlink()
+            )
+        }
 
 
 @app.get("/templates/download")
-async def get_gost_template(templatename: str) -> FileResponse:
-    """Returns a file response with the chosen template."""
-    file_path = Path("templates") / templatename
-    print(file_path)
-
-    validate_path(file_path, templatename)
-
-    return FileResponse(
-        path=str(file_path),
-        filename=templatename,
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    )
+def get_gost_template(templatename: str):
+    with _template_lock:
+        return _file_response(_template_path(templatename).read_bytes(), templatename)
 
 
 @app.put("/templates/update")
-async def update_gost_template(templatename: str, user_file: UploadFile) -> UploadFile:
-    """Updates the chosen template."""
-    file_path = Path("templates") / templatename
-    print(file_path)
-
-    validate_path(file_path, templatename)
-
-    os.remove(file_path)
-    user_file.filename = templatename
-    async with aiofiles.open(file_path, "wb") as f:
-        content = await user_file.read()
-        await f.write(content)
-
-    return UploadFile(
-        user_file.file,
-        filename=templatename,
-    )
+def update_gost_template(templatename: str, user_file: UploadFile):
+    document = _uploaded_document(user_file)
+    with _template_lock:
+        atomic_save(document, _template_path(templatename))
+    return {"message": "Шаблон обновлён.", "filename": templatename}
 
 
-@app.get("/templates/reset_templates")
-async def reset_templates() -> None:
-    """Resets the templates to the default templates."""
-    path = Path("templates")
-    for file in path.iterdir():
-        os.remove(file)
+@app.get("/templates/reset_templates", deprecated=True, include_in_schema=False)
+@app.post("/templates/reset_templates")
+def reset_templates():
+    with _template_lock:
+        backups = sorted(p for p in BACKUP_DIR.glob("*.docx") if p.is_file() and not p.is_symlink())
+        if not backups:
+            raise HTTPException(503, "Резервные шаблоны не найдены. Сброс отменён.")
+        # Validate every backup before changing any current template.
+        try:
+            documents = [(p.name, read_document(p)) for p in backups]
+        except InvalidDocumentError as exc:
+            raise HTTPException(503, "Повреждён резервный шаблон. Сброс отменён.") from exc
+        destinations = [(doc, _template_path(name, must_exist=False)) for name, doc in documents]
+        for doc, destination in destinations:
+            atomic_save(doc, destination)
+        names = {name for name, _ in documents}
+        # Preserve subdirectories and files unrelated to DOCX templates.
+        for path in TEMPLATES_DIR.glob("*.docx"):
+            if path.is_file() and not path.is_symlink() and path.name not in names:
+                path.unlink()
+    return {"message": "Шаблоны восстановлены.", "paths": sorted(names)}
 
-    template_path = Path("templates_backup")
-    if not template_path.is_dir():
-        raise NotADirectoryError(f"Directory {template_path} is not found!")
 
-    for file in template_path.iterdir():
-        shutil.copy(file, path / file.name)
-
-
-@app.post("/templates/add")
-async def upload_file(source_file: UploadFile) -> dict[str, str]:
-    """Adds a new template from the user's file."""
-    file_name = str(source_file.filename)
-    file_path = Path("templates") / file_name
-
-    async with aiofiles.open(file_path, "wb") as f:
-        content = await source_file.read()
-        await f.write(content)
-
-    return {"message": "templated added successfully"}
+@app.post("/templates/add", status_code=201)
+def upload_file(source_file: UploadFile):
+    document = _uploaded_document(source_file)
+    with _template_lock:
+        path = _template_path(source_file.filename, must_exist=False)
+        if path.exists():
+            raise HTTPException(409, "Шаблон уже существует. Используйте обновление.")
+        atomic_save(document, path)
+    return {"message": "Шаблон добавлен.", "filename": path.name}
 
 
 @app.post("/apply_gost")
-async def apply_gost_backend(file: UploadFile, templatename: str) -> FileResponse:
-    """
-    Applies the GOST algorithm to the chosen source file and template.
-    Returns a file, which is the result of the GOST algorithm.
-    """
-    source_file_name = str(file.filename)
-    source_path = Path("gost_files") / source_file_name
-    title_path = Path("templates") / templatename
-
-    validate_path(title_path, templatename)
-    validate_path(source_path, source_file_name)
-
-    async with aiofiles.open(source_path, "wb") as f:
-        content = await file.read()
-        await f.write(content)
-
-    gost_file = apply_gost(source_file_name, templatename)
-
-    compose_files(title_path, gost_file, source_file_name)
-
-    return FileResponse(
-        path=str(source_path),
-        filename=source_file_name,
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    )
+def apply_gost_backend(file: UploadFile, templatename: str):
+    document = _uploaded_document(file)
+    # Each request owns its input and output, including requests with equal names.
+    with TemporaryDirectory(prefix="docx-gost-api-") as temporary:
+        root = Path(temporary)
+        source = atomic_save(document, root / "source.docx")
+        with _template_lock:
+            template = _template_path(templatename)
+            try:
+                result = process_document(source, template, root / "result.docx")
+            except InvalidDocumentError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        content = result.read_bytes()
+    return _file_response(content, file.filename)
 
 
 def main():
-    uvicorn.run("backend:app", host="127.0.0.1", port=8000, reload=True)
+    import uvicorn
+
+    uvicorn.run(app, host="127.0.0.1", port=8000)
 
 
 if __name__ == "__main__":
