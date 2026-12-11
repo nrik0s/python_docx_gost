@@ -3,8 +3,10 @@ from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
 from docx import Document
 
+from gost import TEMPLATE_ALIASES
 from tg_bot.handlers.start import format_document, get_templates
 
 
@@ -23,6 +25,8 @@ def test_templates_are_sent_to_the_user():
     asyncio.run(get_templates(item))
     assert "lab" in item.answer.await_args.args[0]
     assert "iis" in item.answer.await_args.args[0]
+    for alias in TEMPLATE_ALIASES:
+        assert f"{alias} — " in item.answer.await_args.args[0]
 
 
 def test_bot_validates_extension_template_and_size_without_download():
@@ -36,8 +40,11 @@ def test_bot_validates_extension_template_and_size_without_download():
     item.bot.download.assert_not_awaited()
 
 
-def test_bot_returns_formatted_docx_without_telegram_network(docx_bytes):
-    item = message()
+@pytest.mark.parametrize(
+    "alias", [None, *[a for a in TEMPLATE_ALIASES if a.startswith(("up-", "pp-"))]]
+)
+def test_bot_returns_formatted_docx_without_telegram_network(docx_bytes, alias):
+    item = message(caption=alias)
 
     async def download(attachment, destination):
         destination.write(docx_bytes("Документ из Telegram"))
@@ -49,6 +56,9 @@ def test_bot_returns_formatted_docx_without_telegram_network(docx_bytes):
     result = Document(BytesIO(attachment.data))
     assert "Документ из Telegram" in [p.text for p in result.paragraphs]
     assert attachment.filename == "test.docx"
+    if alias:
+        text = " ".join(result.element.xpath(".//w:t/text()"))
+        assert ("учебн" if alias.startswith("up-") else "производственн") in text.lower()
 
 
 def test_bot_handles_invalid_docx():

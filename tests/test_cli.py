@@ -7,7 +7,7 @@ from docx import Document
 from docx.shared import Cm
 
 from gost import TEMPLATE_ALIASES, process_document
-from project_paths import PROJECT_DIR
+from project_paths import PROJECT_DIR, TEMPLATES_DIR
 
 
 @pytest.mark.parametrize("alias", TEMPLATE_ALIASES)
@@ -29,7 +29,12 @@ def test_cli_all_bundled_templates_from_another_directory(tmp_path, docx_bytes, 
     assert any(p.text == "Текст учебной работы" for p in doc.paragraphs)
     body_paragraph = next(p for p in doc.paragraphs if p.text == "Текст учебной работы")
     assert body_paragraph.paragraph_format.page_break_before
-    assert not doc._element.xpath('.//w:br[@w:type="page"]')
+    # Assignment forms deliberately put the plan on a second page. Preserve
+    # those breaks without introducing an extra break paragraph on composition.
+    template = Document(TEMPLATES_DIR / TEMPLATE_ALIASES[alias])
+    assert len(doc._element.xpath('.//w:br[@w:type="page"]')) == len(
+        template._element.xpath('.//w:br[@w:type="page"]')
+    )
     assert len(doc.sections[0].footer._element.xpath(".//w:instrText")) == 1
     assert doc.sections[0].different_first_page_header_footer
 

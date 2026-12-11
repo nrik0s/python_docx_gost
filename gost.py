@@ -29,10 +29,34 @@ class Templates(StrEnum):
     INTERNSHIP_EVALUATION = "ПРАКТИКА_ОТЗЫВ.docx"
     INTERNSHIP_REPORT = "ПРАКТИКА_ОТЧЕТ.docx"
     IMPLEMENTATION_INFORMATION_SYSTEMS = "ВИС_ШАБЛОН.docx"
+    EDUCATIONAL_PRACTICE_REPORT = "УЧЕБНАЯ_ПРАКТИКА_ОТЧЕТ.docx"
+    EDUCATIONAL_PRACTICE_REVIEW = "УЧЕБНАЯ_ПРАКТИКА_ОТЗЫВ.docx"
+    EDUCATIONAL_PRACTICE_ASSIGNMENT = "УЧЕБНАЯ_ПРАКТИКА_ЗАДАНИЕ.docx"
+    EDUCATIONAL_PRACTICE_LOGBOOK = "УЧЕБНАЯ_ПРАКТИКА_ДНЕВНИК.docx"
+    INDUSTRIAL_PRACTICE_REPORT = "ПРОИЗВОДСТВЕННАЯ_ПРАКТИКА_ОТЧЕТ.docx"
+    INDUSTRIAL_PRACTICE_REVIEW = "ПРОИЗВОДСТВЕННАЯ_ПРАКТИКА_ОТЗЫВ.docx"
+    INDUSTRIAL_PRACTICE_ASSIGNMENT = "ПРОИЗВОДСТВЕННАЯ_ПРАКТИКА_ЗАДАНИЕ.docx"
+    INDUSTRIAL_PRACTICE_LOGBOOK = "ПРОИЗВОДСТВЕННАЯ_ПРАКТИКА_ДНЕВНИК.docx"
 
 
 BASE_DIR = TEMPLATES_DIR
-TEMPLATE_ALIASES = dict(zip(("lab", "eap", "il", "ia", "ie", "ir", "iis"), Templates, strict=True))
+TEMPLATE_ALIASES = {
+    "lab": Templates.LABORATORY,
+    "eap": Templates.EDUCATIONAL_AND_PRACTICAL,
+    "il": Templates.INTERNSHIP_LOGBOOK,
+    "ia": Templates.INTERNSHIP_ASSIGNMENT,
+    "ie": Templates.INTERNSHIP_EVALUATION,
+    "ir": Templates.INTERNSHIP_REPORT,
+    "iis": Templates.IMPLEMENTATION_INFORMATION_SYSTEMS,
+    "up-report": Templates.EDUCATIONAL_PRACTICE_REPORT,
+    "up-review": Templates.EDUCATIONAL_PRACTICE_REVIEW,
+    "up-assignment": Templates.EDUCATIONAL_PRACTICE_ASSIGNMENT,
+    "up-logbook": Templates.EDUCATIONAL_PRACTICE_LOGBOOK,
+    "pp-report": Templates.INDUSTRIAL_PRACTICE_REPORT,
+    "pp-review": Templates.INDUSTRIAL_PRACTICE_REVIEW,
+    "pp-assignment": Templates.INDUSTRIAL_PRACTICE_ASSIGNMENT,
+    "pp-logbook": Templates.INDUSTRIAL_PRACTICE_LOGBOOK,
+}
 
 
 # Шаблоны, которым можно задавать поля страницы программно (left 30 мм,
@@ -621,7 +645,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Оформление DOCX и добавление титульного листа. Исходник сохраняется."
     )
-    parser.add_argument("template", choices=TEMPLATE_ALIASES, help="Код шаблона титульного листа")
+    parser.add_argument(
+        "template", choices=TEMPLATE_ALIASES, help="Код шаблона или бланка практики"
+    )
     parser.add_argument("source", type=Path, help="Исходный файл .docx")
     parser.add_argument(
         "-o", "--output", type=Path, help="Путь результата (по умолчанию gost_files/<имя>)"
