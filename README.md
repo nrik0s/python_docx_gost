@@ -13,7 +13,7 @@
 Нужен **Python 3.11 или новее**.
 
 ```bash
-git clone https://github.com/nkngineer/python_docx_gost.git
+git clone https://github.com/nrik0s/python_docx_gost.git
 cd python_docx_gost
 python -m venv .venv
 ```
